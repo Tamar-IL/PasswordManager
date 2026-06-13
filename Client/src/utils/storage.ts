@@ -1,8 +1,7 @@
 import axios from 'axios';
 import { PasswordEntry, User } from '../types';
 import { encrypt, decrypt } from './cryptography';
-
-const API_URL = 'https://localhost:7249/api/';
+import { API_URL } from '../config';
 
 
 // Demo implementation with localStorage

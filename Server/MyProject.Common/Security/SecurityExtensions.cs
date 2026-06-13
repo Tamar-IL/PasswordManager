@@ -9,7 +9,8 @@ namespace MyProject.Common.Security
         // מוסיף ניהול מפתחות מאובטח לDI Container
         public static IServiceCollection AddSecureKeyManagement(this IServiceCollection services)
         {
-            services.AddSingleton<ISecureKeyProvider, FileBasedSecureKeyProvider>();
+            // ספק חוצה-פלטפורמות - עובד על Linux (Railway/Render) ולא רק על Windows
+            services.AddSingleton<ISecureKeyProvider, CrossPlatformSecureKeyProvider>();
             return services;
         }
     }

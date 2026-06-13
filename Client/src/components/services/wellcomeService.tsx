@@ -1,7 +1,5 @@
 import axios from 'axios';
-import { PasswordEntry } from '../../types';
-
-const API_URL = 'https://localhost:7249/api/';
+import { API_URL } from '../../config';
 
 export const Login = async () => {
   const response = await axios.get(`${API_URL}users`);
