@@ -10,12 +10,10 @@ using BL.RSAForMasterKay;
 using IBL.RSAForMasterKey;
 using MyProject.Common;
 using MyProject.Common.Security;
-using System.Security.Cryptography;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
-
-
 
 namespace API
 {
@@ -23,48 +21,53 @@ namespace API
     {
         public static void Main(string[] args)
         {
-
             var builder = WebApplication.CreateBuilder(args);
+
             string connectionString = builder.Configuration["DB_setting:connectionString"];
             string dbName = builder.Configuration["DB_setting:dbName"];
-            string _privateKeyPAth = builder.Configuration["cryptographySetting:PrivateKaeyPath"];
 
             var jwtSecretKey = builder.Configuration["MySetting:JwtSecretKey"];
             var jwtIssuer = builder.Configuration["MySetting:JwtIssuer"];
             var jwtAudience = builder.Configuration["MySetting:JwtAudience"];
             var requireHttps = builder.Configuration.GetValue<bool>("MySetting:RequireHttps");
-            var csrfTokenName = builder.Configuration["MySetting:CsrfTokenName"];
-            var csrfCookieName = builder.Configuration["MySetting:CsrfTokenCookieName"];
+            var csrfTokenName = builder.Configuration["MySetting:CsrfTokenName"] ?? "X-CSRF-TOKEN";
+            var csrfCookieName = builder.Configuration["MySetting:CsrfTokenCookieName"] ?? "__Secure-CsrfToken";
 
             var key = Encoding.UTF8.GetBytes(jwtSecretKey);
+
+            // ----- Χ”ΧΧ–Χ Χ” Χ-PORT Χ©ΧΧ΅Χ¤Χ§Χª Χ¤ΧΧΧ¤Χ•Χ¨ΧΧª Χ”ΧΆΧ Χ (Railway/Render) -----
+            var port = Environment.GetEnvironmentVariable("PORT");
+            if (!string.IsNullOrEmpty(port))
+            {
+                builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+            }
 
             builder.Services.AddAutoMapper(typeof(MappingProfile));
 
             builder.Logging.ClearProviders();
             builder.Logging.AddConsole();
             builder.Logging.AddDebug();
-            builder.Services.AddLogging();
 
             builder.Services.AddScoped<IEncryptionProcess, EncryptionProcess>();
             builder.Services.AddScoped<IWebSitesBL, WebSitesBL>();
             builder.Services.AddScoped<IUsersBL, UsersBL>();
             builder.Services.AddScoped<IPasswordsBL, PasswordsBL>();
-            builder.Services.AddSingleton<IRSAencryption>(provider =>
-            new RSAencryption(builder.Configuration["cryptographySetting:PrivateKaeyPath"]));
+
+            // ----- Χ ΧªΧ™Χ‘ ΧΧ¤ΧªΧ— RSA - Χ›ΧªΧ™Χ‘ Χ•Χ—Χ•Χ¦Χ”-Χ¤ΧΧΧ¤Χ•Χ¨ΧΧ•Χª -----
+            var rsaPrivateKeyPath = ResolveRsaPrivateKeyPath(builder.Configuration);
+            builder.Services.AddSingleton<IRSAencryption>(provider => new RSAencryption(rsaPrivateKeyPath));
 
             builder.Services.AddScoped<IUsersRepository, UsersRepository>();
             builder.Services.AddScoped<IWebSitesRepository, WebSitesRepository>();
             builder.Services.AddScoped<IPasswordsRepository, PasswordsRepository>();
             builder.Services.AddScoped<IAuthenticationBL, AuthenticationBL>();
             builder.Services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
-            builder.Services.AddScoped<IEncryptionProcess, EncryptionProcess>();
             builder.Services.AddScoped<IDecryptionProcess, DecryptionProcess>();
             builder.Services.AddScoped<IAESEncryptionBL, AESEncryptionBL>();
 
             builder.Services.AddSingleton<IMongoClient>(provider => new MongoClient(connectionString));
             builder.Services.AddSingleton(provider => provider.GetRequiredService<IMongoClient>().GetDatabase(dbName));
             builder.Services.AddSingleton<MongoDbService>(sp => new MongoDbService(connectionString, dbName));
-            // for make 
             builder.Services.AddHttpClient();
 
             builder.Services.Configure<MySetting>(builder.Configuration.GetSection("MySetting"));
@@ -73,23 +76,26 @@ namespace API
             builder.Services.AddEndpointsApiExplorer();
             builder.Services.AddSwaggerGen();
 
+            // ----- CORS - origins ΧΧªΧ•Χ Χ§Χ•Χ Χ¤Χ™Χ’Χ•Χ¨Χ¦Χ™Χ”/ΧΧ©ΧªΧ Χ™ Χ΅Χ‘Χ™Χ‘Χ” -----
+            // Χ‘Χ¤Χ¨Χ•Χ“Χ§Χ©Χ: Χ”Χ’Χ“Χ¨ Cors__AllowedOrigins="https://your-app.vercel.app"
+            var allowedOrigins = (builder.Configuration["Cors:AllowedOrigins"]
+                    ?? "http://localhost:5173;https://localhost:5173")
+                .Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
             builder.Services.AddCors(options =>
             {
-                options.AddPolicy("AllowAll", policy =>
+                options.AddPolicy("AppCors", policy =>
                 {
-                    policy.WithOrigins("https://localhost:5173", "httplocalhost:7249", "http://localhost:5173")
-                    .AllowAnyMethod()
-                    .AllowAnyHeader()
-                    .AllowCredentials()
-                    .SetIsOriginAllowedToAllowWildcardSubdomains();
+                    policy.WithOrigins(allowedOrigins)
+                        .AllowAnyMethod()
+                        .AllowAnyHeader()
+                        .AllowCredentials()
+                        .SetIsOriginAllowedToAllowWildcardSubdomains();
                 });
             });
+
             builder.Services.AddSecureKeyManagement();
-            builder.Services.AddLogging(builder =>
-            {
-                builder.AddConsole();
-                builder.SetMinimumLevel(LogLevel.Information);
-            });
+
             builder.Services.AddAuthentication(options =>
             {
                 options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
@@ -111,280 +117,72 @@ namespace API
                     ClockSkew = TimeSpan.Zero
                 };
             });
+
             builder.Services.AddAntiforgery(options =>
             {
                 options.HeaderName = csrfTokenName;
                 options.Cookie.Name = csrfCookieName;
                 options.Cookie.HttpOnly = false;
-                options.Cookie.SecurePolicy = requireHttps ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
-                //options.Cookie.SameSite = SameSiteMode.Strict;
+                options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
                 options.Cookie.SameSite = SameSiteMode.None;
             });
 
-            // δβγψϊ CSRF Protection
-            builder.Services.AddAntiforgery(options =>
+            // ----- Χ›Χ™Χ‘Χ•Χ“ Χ›Χ•ΧªΧ¨Χ•Χª Χ¤Χ¨Χ•Χ§Χ΅Χ™ (TLS ΧΧ΅ΧªΧ™Χ™Χ ΧΧ¦Χ Χ¤Χ¨Χ•Χ§Χ΅Χ™ Χ”ΧΆΧ Χ) -----
+            builder.Services.Configure<ForwardedHeadersOptions>(options =>
             {
-                options.HeaderName = builder.Configuration["MySetting:CsrfTokenName"] ?? "X-CSRF-TOKEN";
-                options.Cookie.Name = builder.Configuration["MySetting:CsrfTokenCookieName"] ?? "__Secure-CsrfToken";
-                options.Cookie.HttpOnly = false;
-                options.Cookie.SecurePolicy = builder.Configuration.GetValue<bool>("MySetting:RequireHttps") ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
-                //options.Cookie.SameSite = SameSiteMode.Strict;
-                options.Cookie.SameSite = SameSiteMode.None;
+                options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+                options.KnownNetworks.Clear();
+                options.KnownProxies.Clear();
             });
 
             var app = builder.Build();
+
+            app.UseForwardedHeaders();
 
             if (app.Environment.IsDevelopment())
             {
                 app.UseSwagger();
                 app.UseSwaggerUI();
+                app.UseHttpsRedirection();
             }
 
-            app.UseHttpsRedirection();
-            app.UseCors("AllowAll");
-            //app.UseSession();
+            app.UseCors("AppCors");
             app.UseAuthentication();
             app.UseAuthorization();
             app.UseAntiforgery();
             app.MapControllers();
-            {
-                //int[] frequencyArray = CreateFrequencyArray(input);
 
-                //Console.WriteLine("\nϊγιψεϊ δϊεειν:");
-                //for (int i = 0; i < frequencyArray.Length; i++)
-                //{
-                //    if (frequencyArray[i] > 0)
-                //        Console.WriteLine($"{(char)(i + 'a')}: {frequencyArray[i]}");
-                //}
-
-                ////----rsa--
-                //string privateKeyPAth = builder.Configuration["cryptographySetting:PrivateKaeyPath"];
-                //RSAencryption rsaEncryption = new RSAencryption(_privateKeyPAth);
-                //var (publicKey, PrivateKay) = rsaEncryption.GeneratePairKey();
-                //byte[] encrypteData = rsaEncryption.Encrypt("32!676gsgh$^&@hdg", publicKey);
-                //string decryptText = rsaEncryption.Decrypt(encrypteData,PrivateKay);
-                //Console.WriteLine("orginalData:\n"+ "32!676gsgh$^&@hdg" + "\nencryptData:\n" + encrypteData + "\ndecryptData : \n" + decryptText);
-                // ξαηο ξδιψ - δερσ αϊηιμϊ δτεπχφιδ Login
-                ////--rsa----
-
-
-                //int[] keyEncryptionKey = builder.Configuration.GetSection("Encryption:MasterKey").Get<int[]>(); // ξςψκ αβεγμ 256
-
-                //int[,] initMatrix = GenerateRandomMatrix(13, 13);
-                ////int[,] initMatrix = GenerateRandomMatrix(5, 5);
-
-                //byte[] masterKey = _keyProvider.GetMasterKey();
-                //int[,] initMatrix = _keyProvider.GetInitializationMatrix();
-                ////GenerateKeyEncryption keyEncryption1 = new GenerateKeyEncryption(keyEncryptionKey, initMatrix);
-                ////generateKeyDecryption generateKeyDecryption1 = new generateKeyDecryption(keyEncryptionKey, initMatrix);
-                ////EncryptionProcess cryptosystem = new EncryptionProcess(keyEncryptionKey, initMatrix,Options.Create(setting));
-                //EncryptionProcess cryptosystem = new EncryptionProcess(Options.Create(setting));
-                //DecryptionProcess decryptosystem = new DecryptionProcess(keyEncryptionKey,initMatrix, Options.Create(setting));
-            }
-            // try to enc and dec
-            using (var scope = app.Services.CreateScope())
-            {
-                var keyProvider = scope.ServiceProvider.GetRequiredService<ISecureKeyProvider>();
-                var encryptionProcess = scope.ServiceProvider.GetRequiredService<IEncryptionProcess>();
-                var decryptionProcess = scope.ServiceProvider.GetRequiredService<IDecryptionProcess>();
-
-                bool keyExists = keyProvider.KeyExists();
-                Console.WriteLine($"ξτϊηεϊ χιιξιν: {keyExists}");
-                string message = "MyPassword1ForTest";
-                string message1 = "MyPassword2ForTest";
-
-                Console.WriteLine("Original message: " + message);
-                Console.WriteLine("Original message: " + message1);
-
-                // δφτπϊ δδεγςδ
-                var (encryptedData, Positions) = encryptionProcess.Encrypt(message);
-                var (encryptedData1, Positions1) = encryptionProcess.Encrypt(message1);
-                Console.WriteLine("δφτπδ δεωμξδ");
-                //for(int i=0;i<encryptedData.Length; i++)
-                //{
-                //    Console.Write(" "+encryptedData[i]+" " );
-                //}
-                //for(int i=0;i<encryptedData1.Length; i++)
-                //{
-                //    Console.Write(" "+encryptedData1[i]+" " );
-                //}
-
-                // τςπεη δδεγςδ
-                string decryptedMessage = decryptionProcess.Decrypt(encryptedData, Positions);
-                string decryptedMessage1 = decryptionProcess.Decrypt(encryptedData1, Positions1);
-
-                Console.WriteLine("Original message: " + message);
-                Console.WriteLine("Original message: " + message1);
-                Console.WriteLine("Decrypted message: " + decryptedMessage);
-                Console.WriteLine("Decrypted message: " + decryptedMessage1);
-
-                // αγιχδ ωδδεγςδ δξχεψιϊ ζδδ μδεγςδ ωτεςπηδ
-                Console.WriteLine("Original equals decrypted: " +
-                    (message == decryptedMessage ? "Yes" : "No"));
-            }
-
-            ConvertXmlToPem();
             app.Run();
         }
 
-
-
-        public static void ConvertXmlToPem()
+        // Χ ΧªΧ™Χ‘ Χ§Χ•Χ‘Χ¥ ΧΧ¤ΧªΧ— RSA Χ›ΧªΧ™Χ‘; ΧΧ Χ΅Χ•Χ¤Χ§ ΧªΧ•Χ›Χ XML Χ‘ΧΧ©ΧªΧ Χ” Χ΅Χ‘Χ™Χ‘Χ” - Χ Χ›ΧªΧ‘ Χ‘Χ”Χ¨Χ¦Χ” Χ¨ΧΧ©Χ•Χ Χ”
+        // Χ›Χ Χ”ΧΧ¤ΧªΧ— Χ™Χ¦Χ™Χ‘ Χ‘Χ™Χ Χ¤Χ¨Χ™Χ΅Χ•Χª (cryptographySetting__PrivateKeyXml).
+        private static string ResolveRsaPrivateKeyPath(IConfiguration configuration)
         {
-            using (RSA rsa = RSA.Create())
+            var configuredPath = configuration["cryptographySetting:PrivateKaeyPath"];
+
+            // Χ ΧªΧ™Χ‘ Windows ΧΧ§Χ•Χ“Χ“-Χ§Χ©Χ™Χ— (C:\...) ΧΧ Χ§Χ™Χ™Χ ΧΆΧ Linux - Χ Χ©ΧªΧΧ© Χ‘ΧªΧ™Χ§Χ™Χ™Χ” Χ›ΧªΧ™Χ‘Χ”
+            bool isWindowsPath = !string.IsNullOrEmpty(configuredPath)
+                                 && configuredPath.Length > 1 && configuredPath[1] == ':';
+
+            string path = (string.IsNullOrWhiteSpace(configuredPath) || isWindowsPath)
+                ? Path.Combine(AppContext.BaseDirectory, "SecureKeys", "rsa.xml")
+                : configuredPath;
+
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
             {
-                // θεςο ΰϊ δξτϊη ατεψξθ XML
-                string xml = "<RSAKeyValue><Modulus>vqlfdTNhAjJ2OFtLJ4oTVMbT4eVIojgOCMl53gMkIliNmo7ocgfH1QHESuz67YQTxwCsXIyFUm0EaQcIEVOj324q/gYfSlhHatt/sfjH3B392NkZIHHhQZtJRJjSq6YYV2wUPzTF3N/j9qAAlarefPdGPEWV1ZrGHp6eCmP3dnnOVAtLQN/IoGw6PgA19hmac8z3H6m840N4ajHbluXdy0p6vlcnumzLgtYzrDXddxKElYbQBGtoSrCN/tvbNBIG3buzDGMMGagGRV1/o5Jr+fDLefWaYvCqjvSOsl3NNzwU1sCsKgjiX5OoPf3L67VubZUkucV0tp+1Lwf/ouKSCQ==</Modulus><Exponent>AQAB</Exponent><P>9T0tz634k+7z4IB88mhpdtGwl1Qm902lwP5flqM9x92w1/gokqVemavTtd677ovi1d493nGxj1EMGWeFhllEtf7eO3kIMRT4KXMotxd7dMNxEK9PY05gR0noAlou+KhevIbhbB3O1zOoaKceGzstQNxMSMzWLOh599zImKY1jW8=</P><Q>xwcdaP4aScLemBqgaHSihAy1BnoOUrJzRozFwl4T5N6ksnc4juZIfFoITH2UN5Td9aUqvfWrCm5NK8wH2wD4mWx8Zmwzcn+XnaYez3jlzktNYRB0MbLy5dyoA3IvZO/NiVMRg/kUf7WQy086IQF7gnMcM3Rl6BC5J3of1H+djAc=</Q><DP>tCeNT9NtmL8hSPsazrkFQNQp9gFL3sCb03sKnY6uA/VHxF/47kGtjRY9II3PYR5CNPpeWNsMpUvUp5T08g0B/PCOMQJokiXlaA3BCz+k4dHxbWBb4YfiEnyog5Hcj66gab5sOxBqsoywWrDp3PdL9yneoFxZugPOFdeLRRhUnuE=</DP><DQ>LMjqEkUTb0OdSQa8z6RnKWWemm1+qZckH1zv5xO6UEbVMp9nJ6ij6O9tbKDZaERkSbE30/Ti3v8A+Hj5z4sBZaymtXllfj89w6isyCzBMVF6gPvt2X0V8Slc2SGpjoHzcxIxH8w9k5sskMMsJl8qBqmWT/HCOJ0CvOJbJTruHaM=</DQ><InverseQ>z6elq08LOvMNoDBuHEVsk/eZ6fa9A4/KgPLIXl/PRta54ljioK5O7u+VPhpOHFT1d/dHFto60JUCVJQLPqgKAFGiuflvaejej/CxE9MXirsTMZxDnMh8dQOzFdKinj3Lg48aO24lk1eDaZv5WIcEt+KUKhBsX5mUK48aP0rw8LY=</InverseQ><D>jHx8y/0Zw+au2YPbcrz41YTT5yVtSaqIHM1oMMCbxXr+jB41BKDbDAcLPjI0CwNBF2dVmbQpIL0XfNQji7DXlPC2WQrlz4AQz5oBE4A+s+CdhUUikJeY5SCo8hSxVq1CTlhi6tfV25RVgwoOpDmNSwNhC1QyvXwX88Poq7tRQkfi9xwOFPqROVKuLXl++4zgQ9QtKinl5aEGHjQ3nEPfiifNUkFR+PDRc89euoKHfuEkv0blvRqF8oJULwoaGvn0WiFP5EvTZg6hrbhbGVslzXgCSYJGGNFU8LDzdpWrB8c8O2bU6D7H7mNkPs6tesyY4dkCIh8HHqp+Fwvcgq39qQ==</D></RSAKeyValue>";
-                rsa.FromXmlString(xml);
-
-                // ξιιφΰ ΰϊ δξτϊη δτψθι λΞ PKCS#8 (ϊεΰν JavaScript)
-                byte[] privateKeyBytes = rsa.ExportPkcs8PrivateKey();
-
-                // ξξιψ μαριρ 64
-                string base64Key = Convert.ToBase64String(privateKeyBytes);
-
-                // ξερισ ωαιψεϊ ωεψδ λμ 64 ϊεειν
-                //string formattedKey = InsertLineBreaks(base64Key, 64);
-
-                // ιεφψ ξαπδ PEM
-                string pem = "-----BEGIN PRIVATE KEY-----\n" +
-                             base64Key +
-                             "\n-----END PRIVATE KEY-----";
-
-                // λεϊα μχεαυ
-                //File.WriteAllText(outputPath, pem);
-
-                Console.WriteLine("---\n" + pem);
-            }
-        }
-
-        private static string InsertLineBreaks(string input, int every)
-        {
-            return string.Join("\n", Enumerable.Range(0, (input.Length + every - 1) / every)
-                .Select(i => input.Substring(i * every, Math.Min(every, input.Length - i * every))));
-        }
-
-        // ιεφψ ξτϊη ΰχψΰι αΰεψκ ξαεχω
-        private static int[] GenerateRandomKey(int length)
-        {
-            int[] key = new int[length];
-
-            for (int i = 0; i < length; i++)
-            {
-
-                key[i] = RandomNumberGenerator.GetInt32(0, 256);
-            }
-            return key;
-        }
-        // ιεφψ ξθψιφδ ΰχψΰιϊ αβεγμ ξαεχω        
-        private static int[,] GenerateRandomMatrix(int rows, int cols)
-        {
-            int[,] matrix = new int[rows, cols];
-            //Random random = new Random();
-
-            for (int i = 0; i < rows; i++)
-            {
-                for (int j = 0; j < cols; j++)
-                {
-                    matrix[i, j] = RandomNumberGenerator.GetInt32(0, 256);
-                }
+                Directory.CreateDirectory(dir);
             }
 
-            return matrix;
-        }
-        static int[] CreateFrequencyArray(string str)
-        {
-            int[] frequency = new int[26]; // 26 ΰεϊιεϊ αΰπβμιϊ
-
-            foreach (char c in str.ToLower())
+            // seed ΧΧªΧ•Χ ΧΧ©ΧªΧ Χ” Χ΅Χ‘Χ™Χ‘Χ” ΧΧ©ΧΧ™Χ¨Χª ΧΧ¤ΧªΧ— Χ™Χ¦Χ™Χ‘ Χ‘Χ™Χ Χ¤Χ¨Χ™Χ΅Χ•Χª
+            var xmlFromEnv = configuration["cryptographySetting:PrivateKeyXml"];
+            if (!string.IsNullOrWhiteSpace(xmlFromEnv) && !File.Exists(path))
             {
-                if (c >= 'a' && c <= 'z')
-                    frequency[c - 'a']++;
+                File.WriteAllText(path, xmlFromEnv);
             }
 
-            return frequency;
+            return path;
         }
-        private static int[] GenerateMasterKey()
-        {
-            var masterKey = new int[256];
-            var rng = new Random();
-
-            for (int i = 0; i < masterKey.Length; i++)
-            {
-                masterKey[i] = rng.Next(1, 1001); // Values from 1 to 1000 as mentioned in paper
-            }
-
-            return masterKey;
-        }
-        // τεπχφιιϊ αγιχδ
-        //public static void QuickTest()
-        //{
-        //    Console.WriteLine("=== αγιχδ ξδιψδ ωμ δδφτπδ ===");
-
-        //    // δβγψεϊ
-        //    var settings = new MySetting
-        //    {
-        //        BlockSize = 78,
-        //        subBlockSize = 13,
-        //        graphOrder = 13,
-        //        keySize = 256,
-        //        minPass = 8
-        //    };
-
-        //    var masterKey = new int[256];
-        //    for (int i = 0; i < 256; i++)
-        //    {
-        //        masterKey[i] = (i * 5 + 17) % 256;
-        //    }
-
-        //    var initMatrix = new int[13, 13];
-        //    for (int i = 0; i < 13; i++)
-        //    {
-        //        for (int j = 0; j < 13; j++)
-        //        {
-        //            initMatrix[i, j] = (i * j + 3) % 256;
-        //        }
-        //    }
-
-        //    var options = Microsoft.Extensions.Options.Options.Create(settings);
-
-        //    // αγιχδ
-        //    string[] testPasswords = { "test", "password123", "mySecret!" };
-
-        //    foreach (string password in testPasswords)
-        //    {
-        //        Console.WriteLine($"\nαεγχ ριρξδ: '{password}'");
-
-        //        var encryption = new EncryptionProcess(masterKey, initMatrix, options);
-        //        var decryption = new DecryptionProcess(masterKey, initMatrix, options);
-
-        //        var (encrypted, vector) = encryption.Encrypt(password);
-        //        string decrypted = decryption.Decrypt(encrypted, vector);
-
-        //        Console.WriteLine($"ξχεψι:    '{password}'");
-        //        Console.WriteLine($"ξτεςπη:   '{decrypted}'");
-        //        Console.WriteLine($"ϊεΰν:     {password == decrypted}");
-
-        //        if (password != decrypted)
-        //        {
-        //            Console.WriteLine("? ωβιΰδ αδφτπδ/τςπεη!");
-        //            // δγτρ δωεεΰδ ϊε-ϊε
-        //            for (int i = 0; i < Math.Max(password.Length, decrypted.Length); i++)
-        //            {
-        //                char original = i < password.Length ? password[i] : ' ';
-        //                char recovered = i < decrypted.Length ? decrypted[i] : ' ';
-        //                if (original != recovered)
-        //                {
-        //                    Console.WriteLine($"  ξιχεν {i}: '{original}' ? ? '{recovered}'");
-        //                }
-        //            }
-        //        }
-        //        else
-        //        {
-        //            Console.WriteLine("? δφμηδ!");
-        //        }
-        //    }
-        //}
-
     }
 }

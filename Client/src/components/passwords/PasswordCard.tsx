@@ -9,7 +9,7 @@ import * as rs from 'jsrsasign';
 import axios from 'axios';
 import { GlobalRSAKeys } from '../../utils/globalRSAKeys';
 import { useEffect } from 'react';
-const API_URL = 'https://localhost:7249/api/';
+import { API_URL } from '../../config';
 
 interface PasswordCardProps {
   password: PasswordEntry;

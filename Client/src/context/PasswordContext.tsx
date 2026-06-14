@@ -5,8 +5,7 @@ import { generatePassword } from '../utils/cryptography';
 import axios from 'axios';
 import JSEncrypt from 'jsencrypt';
 import { GlobalRSAKeys } from '../utils/globalRSAKeys';
-
-const API_URL = 'https://localhost:7249/api/';
+import { API_URL } from '../config';
 
 export const useCurrentUser = () => {
   const { authState } = useAuth();
@@ -57,7 +56,10 @@ useEffect(() => {
     
     const currentUser = authState.user;
     if (!currentUser) {
-      throw new Error('משתמש לא מחובר');
+      // עדיין לא מחובר - לא טוענים סיסמאות (לא זורקים שגיאה)
+      setPasswords([]);
+      setIsLoading(false);
+      return;
     }
     if (authState.isAuthenticated && authState.mfaVerified) {
       setIsLoading(true);

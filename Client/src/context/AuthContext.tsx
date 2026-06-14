@@ -3,47 +3,10 @@ import { User, AuthState } from '../types';
 import JSEncrypt from 'jsencrypt';
 
 import axios from 'axios';
-axios.defaults.withCredentials = true;
-axios.defaults.baseURL = 'https://localhost:7249/api/';
-const API_URL = 'https://localhost:7249/api/';
+import { API_URL } from '../config';
 
-axios.interceptors.request.use(
-  (config) => {
-    console.log(' Axios Request:', {
-      url: config.url,
-      method: config.method,
-      baseURL: config.baseURL,
-      withCredentials: config.withCredentials,
-      headers: config.headers
-    });
-    return config;
-  },
-  (error) => {
-    console.error(' Axios Request Error:', error);
-    return Promise.reject(error);
-  }
-);
-axios.interceptors.response.use(
-  (response) => {
-    console.log(' Axios Response:', {
-      url: response.config.url,
-      status: response.status,
-      headers: response.headers,
-      data: response.data
-    });
-    return response;
-  },
-  (error) => {
-    console.error(' Axios Response Error:', {
-      url: error.config?.url,
-      status: error.response?.status,
-      statusText: error.response?.statusText,
-      data: error.response?.data,
-      headers: error.response?.headers
-    });
-    return Promise.reject(error);
-  }
-);
+axios.defaults.withCredentials = true;
+axios.defaults.baseURL = API_URL;
 interface AuthContextProps {
   authState: AuthState;
   login: (email: string, password: string) => Promise<void>;
@@ -172,23 +135,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const checkAuthStatus = async () => {
     try {
-      // בדוק אם יש refresh token cookie ספציפי
-      const refreshTokenCookie = document.cookie
-        .split('; ')
-        .find(row => row.startsWith('refreshToken='));
-      console.log(' Refresh token cookie:', refreshTokenCookie ? 'Found' : 'Not found');
-      
-      // אם אין refresh token cookie, אל תנסה לרענן
-      if (!refreshTokenCookie) {
-        console.log(' No refresh token cookie found, skipping refresh attempt');
-        setAuthState(prev => ({ 
-          ...prev, 
-          isLoading: false,
-          isAuthenticated: false,
-          user: null 
-        }));
-        return;
-      }
+      // עוגיית ה-refresh היא HttpOnly ולכן JavaScript לא יכול לקרוא אותה.
+      // פשוט מנסים לרענן - אם יש עוגייה תקפה הדפדפן ישלח אותה אוטומטית,
+      // ואם לא, הקריאה תיכשל ב-401 ונסמן "לא מחובר".
       const refreshSuccess = await refreshTokens();
       
       if (refreshSuccess) {
@@ -227,20 +176,20 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       
       console.log(' Validate response:', userData);
       
-      if (userData.IsValid) {
+      if (userData.isValid) {
         console.log(' Token is valid, getting full user data');
-        // קבל פרטי משתמש מלאים
-        console.log(' Calling /Users/by-id with userId:', userData.UserId);
-        const userResponse = await axios.get(`${API_URL}Users/by-id/${userData.UserId}`);
+        // קבל פרטי משתמש מלאים (ASP.NET מחזיר JSON ב-camelCase)
+        console.log(' Calling /Users/by-id with userId:', userData.userId);
+        const userResponse = await axios.get(`${API_URL}Users/by-id/${userData.userId}`);
         const fullUserData = userResponse.data;
-        
+
         console.log(' Full user data:', fullUserData);
-        
+
         const user: User = {
-          id: fullUserData.Id,
-          email: fullUserData.Email,
-          name: fullUserData.UserName || fullUserData.Email?.split('@')[0],
-          phone: fullUserData.Phone || '',
+          id: fullUserData.id,
+          email: fullUserData.email,
+          name: fullUserData.userName || fullUserData.email?.split('@')[0],
+          phone: fullUserData.phone || '',
           mfaEnabled: false,
         };
 
@@ -347,9 +296,6 @@ const encryptPassword = async (password: string) => {
 
      email,
      Password });
-      
-      // בדיקה זמנית -  cookie ידנית לבדיקה
-      document.cookie = "testCookie=testValue; path=/"; 
       const { user, accessToken } = response.data;
       // Calculate token expiry (typically 15 minutes from now)
       const tokenExpiry = new Date(Date.now() + 15 * 60 * 1000);
@@ -462,18 +408,30 @@ const verifyMfa = async (code: string): Promise<boolean> => {
       email: authState.user?.email,
       password: code
     });
-    
-    if (response.status==200) {
+
+    if (response.status == 200) {
+      // השרת מחזיר LoginResponse עם accessToken (camelCase). חובה לשמור אותו,
+      // אחרת קריאות מוגנות (סיסמאות) יחזרו 401 בהיעדר Bearer.
+      const { user, accessToken, tokenExpiry } = response.data;
+
       setAuthState(prev => ({
         ...prev,
+        user: user
+          ? {
+              id: user.id,
+              email: user.email,
+              name: user.userName || prev.user?.name || user.email?.split('@')[0],
+              phone: user.phone || '',
+              mfaEnabled: true,
+            }
+          : prev.user,
+        accessToken: accessToken ?? prev.accessToken,
+        tokenExpiry: tokenExpiry ? new Date(tokenExpiry) : prev.tokenExpiry,
         mfaVerified: true,
         mfaRequired: false,
         isAuthenticated: true,
-        
+        error: null,
       }));
-      console.log("isAuthenticated:", authState.isAuthenticated);
-console.log("mfaRequired:", authState.mfaRequired);
-console.log("mfaVerified:", authState.mfaVerified);
       return true;
     }
     return false;

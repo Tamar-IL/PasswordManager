@@ -1,0 +1,30 @@
+# ---- .NET ----
+**/bin/
+**/obj/
+*.user
+.vs/
+
+# מפתחות הצפנה שנוצרים בזמן ריצה (לא לעלות ל-git!)
+**/SecureKeys/
+**/*.key
+**/rsa.xml
+
+# ---- Node / Client ----
+node_modules/
+Client/node_modules/
+Client/dist/
+dist/
+dist-ssr/
+
+# קבצי סביבה (סודות) - חוץ מ-.env.example
+.env
+.env.*
+!.env.example
+
+# ---- מסמכים אישיים (לא לעלות לריפו ציבורי) ----
+*.pdf
+
+# ---- OS / Editor ----
+.DS_Store
+*.suo
+*.log

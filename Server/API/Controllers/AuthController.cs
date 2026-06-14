@@ -196,6 +196,7 @@ namespace API.Controllers
             }
         }
 
+        [AllowAnonymous]
         [HttpPost("refresh")]
         public async Task<ActionResult<RefreshResponse>> RefreshTokens()
         {
@@ -286,6 +287,7 @@ namespace API.Controllers
             }
         }
 
+        [AllowAnonymous]
         [HttpGet("csrf")]
         public ActionResult<CsrfResponse> GetCsrfToken()
         {
@@ -348,12 +350,14 @@ namespace API.Controllers
             _logger.LogInformation(" Setting refresh token cookie: {TokenStart}...",
                 refreshToken.Substring(0, Math.Min(10, refreshToken.Length)));
 
+            // cross-site: הלקוח (Vercel) והשרת (Railway) בדומיינים שונים -> חובה SameSite=None + Secure
+            var sameSite = ParseSameSite(_mySetting.CookieSameSite);
             var cookieOptions = new CookieOptions
             {
                 HttpOnly = true,
-                Secure = false, 
-                SameSite = SameSiteMode.Lax, 
-                //Expires = DateTime.UtcNow.AddDays(_mySetting.RefreshTokenDays),
+                Secure = sameSite == SameSiteMode.None || _mySetting.SecureCookiesOnly,
+                SameSite = sameSite,
+                Expires = DateTime.UtcNow.AddDays(30),
                 IsEssential = true,
                 Path = "/"
             };
