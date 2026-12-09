@@ -1,0 +1,12 @@
+.git
+**/bin/
+**/obj/
+**/.vs/
+**/*.user
+**/node_modules/
+Client/dist/
+Server/TestProject/
+Server/MyServerApp/
+**/SecureKeys/
+**/.env
+*.pdf
