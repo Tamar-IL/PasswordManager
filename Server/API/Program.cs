@@ -146,11 +146,21 @@ namespace API
                 app.UseHttpsRedirection();
             }
 
+            // ----- הגשת הלקוח (React build) מתוך wwwroot - פריסה מאוחדת -----
+            app.UseDefaultFiles();
+            app.UseStaticFiles();
+
             app.UseCors("AppCors");
             app.UseAuthentication();
             app.UseAuthorization();
             app.UseAntiforgery();
             app.MapControllers();
+
+            // נתיבי SPA (react-router) שאינם API -> index.html
+            if (File.Exists(Path.Combine(app.Environment.WebRootPath ?? "wwwroot", "index.html")))
+            {
+                app.MapFallbackToFile("index.html");
+            }
 
             app.Run();
         }

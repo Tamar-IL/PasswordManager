@@ -1,0 +1,23 @@
+# Render Blueprint - שירות אחד (לקוח + שרת) מתוך ה-Dockerfile שבשורש הריפו.
+services:
+  - type: web
+    name: password-manager
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: DB_setting__connectionString
+        sync: false
+      - key: DB_setting__dbName
+        sync: false
+      - key: MySetting__JwtSecretKey
+        generateValue: true
+      - key: Security__MasterKeyBase64
+        sync: false
+      - key: cryptographySetting__PrivateKeyXml
+        sync: false
+      # אותו דומיין - אין צורך ב-CORS, אבל לא מזיק להשאיר
+      - key: Cors__AllowedOrigins
+        value: http://localhost:5173
