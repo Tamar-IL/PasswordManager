@@ -246,6 +246,8 @@ public class UsersController : ControllerBase
     //    }
     //}
 
+    // הרשמה - משתמש חדש עדיין אינו מחובר, לכן חייב להיות פתוח
+    [AllowAnonymous]
     [HttpPost]
     public async Task<IActionResult> AddUser([FromBody]UsersDTO userDto)
     {
