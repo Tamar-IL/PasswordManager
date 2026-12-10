@@ -6,7 +6,8 @@ import axios from 'axios';
 import { API_URL } from '../config';
 
 axios.defaults.withCredentials = true;
-axios.defaults.baseURL = API_URL;
+// אין להגדיר baseURL: כל הקריאות כבר משתמשות ב-API_URL המלא,
+// ו-baseURL יחסי ('/api/') היה מכפיל את הנתיב ל-/api/api/... (שגיאת 405).
 interface AuthContextProps {
   authState: AuthState;
   login: (email: string, password: string) => Promise<void>;
